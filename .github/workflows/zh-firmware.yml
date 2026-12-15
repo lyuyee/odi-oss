@@ -116,7 +116,7 @@ jobs:
       # binary; the assets it serves come from this fork.
       - name: Swap in the Chinese web UI assets
         run: |
-          want=91894a478ada2dd3da318cae913a8f1a9431a4226c433628d91f6d8c67e36ba9
+          want=d6f7c135f3f154012cf5137b344c169253dc387c94a70a148e9e6fc7a5b6f040
           got=$(sha256sum dist/confd-assets.tar.gz | cut -d' ' -f1)
           echo "dist/confd-assets.tar.gz sha256 $got"
           [ "$got" = "$want" ] || { echo "confd-assets.tar.gz sha256 mismatch, expected $want" >&2; exit 1; }
@@ -131,6 +131,13 @@ jobs:
           grep -q 'id="langtoggle"' out/confd-assets/index.html || { echo "index.html has no lang toggle" >&2; exit 1; }
           grep -q 'id="langtoggle"' out/confd-assets/login.html || { echo "login.html has no lang toggle" >&2; exit 1; }
           grep -q 'odi-lang' out/confd-assets/dom.js || { echo "dom.js has no i18n core" >&2; exit 1; }
+          # confd's serve_public() serves only /login, /login.js and /style.css
+          # before sign-in: login.js must stay standalone (no import of dom.js).
+          if grep -q "from './dom.js'" out/confd-assets/login.js; then
+            echo "login.js imports dom.js, which confd does not serve before sign-in" >&2
+            exit 1
+          fi
+          grep -q 'function wireLang' out/confd-assets/login.js || { echo "login.js has no i18n core" >&2; exit 1; }
           for f in out/confd-assets/*; do
             sz=$(wc -c < "$f")
             [ "$sz" -le 65534 ] || { echo "$f is $sz bytes, confd serves at most 65534" >&2; exit 1; }
