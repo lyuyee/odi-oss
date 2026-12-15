@@ -26,7 +26,14 @@
 
 ## 如何构建/下载固件
 
-Actions → **zh-firmware** → Run workflow（可填版本号，默认 `odi-oss-zh-<yymmdd>`）。流程：
+已构建好的固件见预发布 [zh-v1](https://github.com/lyuyee/odi-oss/releases/tag/zh-v1)：
+
+- `odi-oss-zh-261215.tar`（2,703,360 字节，sha256 `ee834144f50b95ac1e4afb41b6d20bec6dc0b4e93dda88fde6e2094bc442b7d4`）
+- `odi-oss-zh-261215.tar.sha256`
+
+镜像清单（`/etc/odi-build`）：`image=odi-oss-zh-261215`、`kernel=6.18.67`、`exporter=v1.13.0`、`confd=v1.24.0-zh1`、`etc/confd` 1000 KB / 36 个文件；`ROOT_PW=locked`（无默认 root 密码，只能密钥登录，与上游 release 一致）。
+
+重新构建：Actions → **zh-firmware** → Run workflow（可填版本号，默认 `odi-oss-zh-<yymmdd>`）。流程：
 
 1. 按上游 `make image-all` 的顺序构建 kernel、toolchain、packages，并 `make releases` 拉取并校验 pinned 的 metricsd 与 confd v1.24.0 二进制及其原始资产；
 2. 用 `dist/confd-assets.tar.gz`（先校验 sha256 和文件数、`langtoggle` 标记、单文件 ≤ 65534 字节）替换 `out/confd-assets`；
