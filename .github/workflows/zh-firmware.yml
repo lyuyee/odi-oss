@@ -1,0 +1,142 @@
+# SPDX-FileCopyrightText: 2026 lyuyee
+# SPDX-License-Identifier: GPL-2.0-or-later
+
+name: zh-firmware
+
+# Builds a flashable image of this fork whose web UI is translated into
+# Simplified Chinese, with an EN / 中文 switch in the top right of every page
+# (and on the login page).
+#
+# How it works: confd is NOT rebuilt and NOT modified. Everything that changes
+# is inside dist/confd-assets.tar.gz (the files confd serves from /etc/confd:
+# web/*.html, web/*.css, web/*.js and schema/*.tsv). The upstream steps fetch
+# the pinned confd v1.24.0 binary and its original assets and verify their
+# committed SHA-256; then this workflow replaces out/confd-assets with the
+# Chinese bundle (checked against its own SHA-256 below) and runs `make image`.
+#
+# The build steps before the swap are exactly upstream's `make image-all`,
+# split so the swap can happen between `releases` and `image`.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Image version string (default: odi-oss-zh-<yymmdd>)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zh-firmware-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Same cache as ci.yml's reproducible job: upstream tarballs (busybox,
+      # dropbear, iproute2, Linux tree, confd/metricsd releases). Every fetch
+      # script still re-checks the pinned SHA-256 of whatever it finds there.
+      - name: Cache pinned downloads (dl/)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: dl
+          key: dl-zh-${{ runner.os }}-${{ hashFiles('packages/fetch.sh', 'packages/*/build.sh', 'kernel/618/fetch.sh', 'src/fetch-releases.sh', 'src/release-sha256.txt') }}
+
+      - name: Version for this build
+        env:
+          VERSION_INPUT: ${{ inputs.version }}
+        run: |
+          v="$VERSION_INPUT"
+          [ -n "$v" ] || v="odi-oss-zh-$(date -u +%y%m%d)"
+          case "$v" in
+            *[!A-Za-z0-9._-]*) echo "bad version string: $v" >&2; exit 1 ;;
+          esac
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+          {
+            echo "### odi-oss 中文固件构建"
+            echo
+            echo "- version: \`$v\`"
+            echo "- commit: \`$GITHUB_SHA\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: squashfs-tools (unsquashfs, used by the image build)
+        run: tools/ci-apt.sh squashfs-tools
+
+      # Upstream image-all, in upstream's order, stopping just before `image`.
+      - name: Build kernel, toolchain, packages and our binaries
+        run: |
+          make kernel-tree
+          make toolchain
+          make toolchain-audit
+          make kernel
+          make packages
+
+      # Fetches and verifies the pinned metricsd and confd v1.24.0 release
+      # binaries and the original confd-assets into out/bin and out/confd-assets.
+      - name: Fetch pinned releases (metricsd, confd)
+        run: make releases
+
+      # The only difference from an upstream image. confd stays the upstream
+      # binary; the assets it serves come from this fork.
+      - name: Swap in the Chinese web UI assets
+        run: |
+          want=91894a478ada2dd3da318cae913a8f1a9431a4226c433628d91f6d8c67e36ba9
+          got=$(sha256sum dist/confd-assets.tar.gz | cut -d' ' -f1)
+          echo "dist/confd-assets.tar.gz sha256 $got"
+          [ "$got" = "$want" ] || { echo "confd-assets.tar.gz sha256 mismatch, expected $want" >&2; exit 1; }
+
+          rm -rf out/confd-assets
+          mkdir -p out/confd-assets
+          tar -xzf dist/confd-assets.tar.gz -C out/confd-assets
+
+          # Fail closed if the bundle is not the translated one.
+          n=$(find out/confd-assets -maxdepth 1 -type f | wc -l | tr -d ' ')
+          [ "$n" = 36 ] || { echo "expected 36 files in out/confd-assets, found $n" >&2; exit 1; }
+          grep -q 'id="langtoggle"' out/confd-assets/index.html || { echo "index.html has no lang toggle" >&2; exit 1; }
+          grep -q 'id="langtoggle"' out/confd-assets/login.html || { echo "login.html has no lang toggle" >&2; exit 1; }
+          grep -q 'odi-lang' out/confd-assets/dom.js || { echo "dom.js has no i18n core" >&2; exit 1; }
+          for f in out/confd-assets/*; do
+            sz=$(wc -c < "$f")
+            [ "$sz" -le 65534 ] || { echo "$f is $sz bytes, confd serves at most 65534" >&2; exit 1; }
+          done
+          ls -l out/confd-assets
+          du -sh out/confd-assets
+
+          # Record which UI this image carries in /etc/odi-build (the manifest
+          # confd/the exporter show as gpon_image_info confd=...).
+          sed -i 's/^CONFD_TAG=.*/CONFD_TAG=v1.24.0-zh1/' out/bin/releases.env
+          cat out/bin/releases.env
+
+      - name: Build the image
+        run: VERSION="$VERSION" ROOT_PW=locked make image
+
+      - name: Checksums
+        run: |
+          cd out/image
+          ls -l
+          sha256sum "$VERSION.tar" | tee "$VERSION.tar.sha256"
+          {
+            echo
+            echo "### 产物"
+            echo '```'
+            cat "$VERSION.tar.sha256"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the firmware tarball
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: odi-oss-zh-firmware
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
+          path: |
+            out/image/${{ env.VERSION }}.tar
+            out/image/${{ env.VERSION }}.tar.sha256
