@@ -49,6 +49,35 @@ jobs:
           path: dl
           key: dl-zh-${{ runner.os }}-${{ hashFiles('packages/fetch.sh', 'packages/*/build.sh', 'kernel/618/fetch.sh', 'src/fetch-releases.sh', 'src/release-sha256.txt') }}
 
+      # packages/iproute2/build.sh asks mirrors.edge.kernel.org first, and on
+      # one run that mirror answered 404 for the pinned tarball (www.kernel.org
+      # serves the same file, same sha256). Seed dl/ before make packages;
+      # packages/fetch.sh skips its own download when the file is there and
+      # still verifies the pinned hash.
+      - name: Pre-seed dl/ with iproute2 (mirror fallback)
+        run: |
+          f=dl/iproute2-7.3.0.tar.xz
+          want=5c1789d290bba048a6135ed1ab81b0402dd0fb528d1f1421765c42b1fc3d6289
+          mkdir -p dl
+          if [ -f "$f" ] && [ "$(sha256sum "$f" | cut -d' ' -f1)" = "$want" ]; then
+            echo "already in dl/: $f"
+            exit 0
+          fi
+          rm -f "$f"
+          for u in \
+            "https://www.kernel.org/pub/linux/utils/net/iproute2/iproute2-7.3.0.tar.xz" \
+            "https://cdn.kernel.org/pub/linux/utils/net/iproute2/iproute2-7.3.0.tar.xz"; do
+            echo "fetching $u"
+            if curl -fsSL --retry 3 --max-time 600 -o "$f.part" "$u"; then
+              mv "$f.part" "$f"
+              break
+            fi
+          done
+          [ -f "$f" ] || { echo "could not fetch $f" >&2; exit 1; }
+          got=$(sha256sum "$f" | cut -d' ' -f1)
+          [ "$got" = "$want" ] || { echo "iproute2 sha256 mismatch: $got" >&2; exit 1; }
+          echo "seeded $f sha256 $got"
+
       - name: Version for this build
         env:
           VERSION_INPUT: ${{ inputs.version }}
